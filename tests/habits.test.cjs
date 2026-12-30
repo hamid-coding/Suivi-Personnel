@@ -1,0 +1,43 @@
+const fs=require('fs'),vm=require('vm'),assert=require('node:assert/strict');
+const html=fs.readFileSync(require('node:path').join(__dirname,'../android/assets/index.html'),'utf8');
+const source=html.split('<script>')[1].split('</script>')[0];
+const crypto=require('node:crypto');assert(html.includes('sha256-'+crypto.createHash('sha256').update(source).digest('base64')));
+let persisted='', downloads=[];
+function boot(native=true){
+ const els={};
+ function el(id){return els[id]??={value:'',textContent:'',innerHTML:'',style:{setProperty(){}},classList:{toggle(){}},events:{},addEventListener(e,f){this.events[e]=f},focus(){}}}
+ const ctx={document:{getElementById:el},Date,JSON,Math,Array,Object,String,Set,Number,Blob,URL,confirm:()=>true,navigator:{},localStorage:{getItem(){return persisted},setItem(k,s){persisted=s}}};
+ if(native)ctx.SuiviAndroid={loadRecords(){return persisted},storeRecords(s){persisted=s;return true},selectBackup(){},exportFile(n,s,t){downloads.push([n,s,t])}};
+ vm.createContext(ctx);vm.runInContext(source,ctx);return{ctx,el,run:s=>vm.runInContext(s,ctx)};
+}
+let app=boot(),today=app.el('date').value;
+assert.equal(app.el('score').textContent,'0%');
+assert.equal(app.run('Object.keys(records).length'),0);
+assert.equal(app.run('habits.length'),7);
+let yesterday=app.run('iso(add(toDate(today),-1))');
+app.ctx.setValue(yesterday,'Gym',1);
+assert.equal(app.ctx.stat(yesterday).pct,14);
+app.ctx.setValue(today,'Gym',1);
+app.el('addHabit').onclick();
+app.el('habitName').value='Lire 10 pages';
+app.el('habitForm').onsubmit({preventDefault(){}});
+assert.equal(app.run('habits.length'),8);
+assert.equal(app.el('score').textContent,'13%');
+assert.equal(app.ctx.stat(yesterday).n,7);
+assert.equal(app.ctx.stat(yesterday).pct,14);
+const id=app.run('habits[7].id');
+app.ctx.setValue(today,id,1);app.ctx.renderDaily();assert.equal(app.el('score').textContent,'25%');
+app=boot();assert.equal(app.run('habits.length'),8);assert.equal(app.el('score').textContent,'25%');
+app.el('exportJson').onclick();const backup=downloads[0][1];assert.equal(JSON.parse(backup).habits.length,8);
+app.el('exportCsv').onclick();assert(downloads[1][1].includes('Lire 10 pages'));
+assert.throws(()=>app.ctx.addHabit('Lire 10 pages'));
+assert.throws(()=>app.ctx.addHabit(' '));
+app.ctx.addHabit('<script>alert(1)</script>');app.ctx.renderDaily();assert(!app.el('habits').innerHTML.includes('<script>'));
+app.ctx.restoreNative(backup);assert.equal(app.run('habits.length'),8);
+app.ctx.renderProgress();assert(app.el('history').innerHTML.includes('2/8'));
+assert(app.el('history').innerHTML.includes('1/7'));
+let saved=persisted;app.ctx.restoreNative(JSON.stringify({version:2,habits:[],records:{}}));assert.equal(persisted,saved);
+app.ctx.restoreNative(JSON.stringify({version:1,records:{'2000-01-01':[1,0,null,1,1,1,0]}}));assert.equal(app.run('habits.length'),7);assert.equal(app.ctx.stat('2000-01-01').done,4);
+persisted=JSON.stringify({'2000-01-01':[1,0,null,1,1,1,0]});app=boot();assert.equal(app.ctx.stat('2000-01-01').done,4);
+persisted='';app=boot(false);assert.equal(app.run('Object.keys(records).length'),0);app.ctx.addHabit('Lecture');app=boot(false);assert.equal(app.run('habits.length'),8);
+console.log('PASS: empty start, custom habits, dynamic historical scores, Android/local persistence, downloads, restore/migration, HTML escaping and validation.');
